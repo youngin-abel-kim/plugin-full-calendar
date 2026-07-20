@@ -36,6 +36,7 @@ import { CacheSyncHandler, CacheContext } from './cache/CacheSyncHandler';
 import { CacheMutationHandler, MutationContext } from './cache/CacheMutationHandler';
 import { CacheEntry, UpdateViewCallback, OFCEventSource, CachedEvent } from './cache/types';
 import type { MilestoneRecordOptions } from '../features/milestones/milestones';
+import { RecurringEditScope } from '../features/recur_events/recurringEdit';
 
 // Re-export types for backward compatibility with external modules
 export type { CacheEntry, UpdateViewCallback, OFCEventSource, CachedEvent };
@@ -314,6 +315,39 @@ export default class EventCache {
     newEventData: OFCEvent
   ): Promise<void> {
     return this.mutationHandler.modifyRecurringInstance(masterEventId, instanceDate, newEventData);
+  }
+
+  applyThisAndFollowing(
+    masterEventId: string,
+    instanceDate: string,
+    editedInstance: OFCEvent
+  ): Promise<void> {
+    return this.mutationHandler.applyThisAndFollowing(masterEventId, instanceDate, editedInstance);
+  }
+
+  applyToAllEvents(
+    masterEventId: string,
+    instanceDate: string,
+    editedInstance: OFCEvent
+  ): Promise<void> {
+    return this.mutationHandler.applyToAllEvents(masterEventId, instanceDate, editedInstance);
+  }
+
+  /**
+   * Single entry point the UI uses for a scoped recurring edit (this / this-and-following / all).
+   */
+  applyScopedRecurringEdit(
+    masterEventId: string,
+    instanceDate: string,
+    editedInstance: OFCEvent,
+    scope: RecurringEditScope
+  ): Promise<void> {
+    return this.mutationHandler.applyScopedRecurringEdit(
+      masterEventId,
+      instanceDate,
+      editedInstance,
+      scope
+    );
   }
 
   moveEventToCalendar(

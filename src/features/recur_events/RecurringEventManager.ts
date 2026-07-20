@@ -13,9 +13,18 @@ import { showNotice } from '../../utils/showNotice';
  * @license See LICENSE.md
  */
 
+import { DateTime } from 'luxon';
 import { PluginState } from '../../core/PluginState';
 
 import { OFCEvent } from '../../types';
+import {
+  RecurringEditScope,
+  projectOccurrence,
+  contentDelta,
+  applyContentDelta,
+  childSafeDelta,
+  isEmptyDelta
+} from './recurringEdit';
 import EventCache from '../../core/EventCache';
 import { StoredEvent } from '../../core/EventStore';
 import { toggleTask } from '../../types/tasks';
@@ -374,7 +383,10 @@ export class RecurringEventManager {
 
     const finalOverrideEvent: OFCEvent = {
       ...overrideEventData,
-      recurringEventId: masterFilename
+      recurringEventId: masterFilename,
+      // Record which occurrence this exception replaces so the override stays
+      // identifiable as part of the series (Google-Calendar RECURRENCE-ID semantics).
+      recurrenceId: overrideEventData.recurrenceId ?? instanceDateToSkip
     };
 
     // CORRECTED: The calendar ID for addEvent comes from the source info.
@@ -470,18 +482,28 @@ export class RecurringEventManager {
       throw new Error(`Provider for calendar ${calendarId} not found.`);
     }
 
-    const overrideEventWithInheritedReminders = this.inheritReminderFields(
-      newEventData,
-      masterEvent
-    );
+    // Upsert: if this occurrence already has an override, update it in place rather than
+    // creating a duplicate note (e.g. re-dragging an existing exception).
+    const existing = this.findOverrideForInstance(masterEventId, instanceDate);
+    if (existing) {
+      await this.cache.updateEventWithId(existing.id, newEventData);
+      return;
+    }
 
-    // CORRECTED: Delegate the entire provider operation to the registry.
+    const overrideWithReminders = this.inheritReminderFields(newEventData, masterEvent);
+    // Stamp the RECURRENCE-ID so the local override is unambiguously linked to the
+    // occurrence it replaces (not just to the master filename). External providers that
+    // own their overrides supply their own recurrenceId, so only fill it when missing.
+    const overrideEvent: OFCEvent = overrideWithReminders.recurrenceId
+      ? overrideWithReminders
+      : { ...overrideWithReminders, recurrenceId: instanceDate };
+
     const [authoritativeOverrideEvent, overrideLocation] =
       await PluginState.getProviderRegistry().createInstanceOverrideInProvider(
         calendarId,
         masterEvent,
         instanceDate,
-        overrideEventWithInheritedReminders
+        this.cache.enhancer.prepareForStorage(overrideEvent)
       );
 
     const enhancedEvent = this.cache.enhancer.enhance(authoritativeOverrideEvent);
@@ -514,6 +536,277 @@ export class RecurringEventManager {
         },
         { silent: true }
       );
+    }
+  }
+
+  /**
+   * Finds the override note (if any) that currently replaces the occurrence originally on
+   * `instanceDate`. Matches on RECURRENCE-ID, falling back to the note's own date for legacy
+   * overrides that never recorded one.
+   */
+  private findOverrideForInstance(
+    masterEventId: string,
+    instanceDate: string
+  ): StoredEvent | undefined {
+    return this.findRecurringChildren(masterEventId).find(
+      child =>
+        child.event.type === 'single' &&
+        (child.event.recurrenceId ?? child.event.date) === instanceDate
+    );
+  }
+
+  /**
+   * "All events": propagates the fields changed on one occurrence to the entire series — the master
+   * AND every existing exception — so already-modified occurrences are updated too. Recurrence,
+   * date and identity fields are never propagated (see contentDelta).
+   * @param masterEventId Session ID of the master recurring event.
+   * @param instanceDate The occurrence the edit was made on (its baseline defines the delta).
+   * @param editedInstance The new single-occurrence data.
+   */
+  public async applyToAllEvents(
+    masterEventId: string,
+    instanceDate: string,
+    editedInstance: OFCEvent
+  ): Promise<void> {
+    const details = this.cache.store.getEventDetails(masterEventId);
+    if (!details) {
+      throw new Error('Master event not found for all-events edit.');
+    }
+    const master = details.event;
+    if (master.type !== 'recurring' && master.type !== 'rrule') {
+      // Not actually a series — just apply the edit to the event itself.
+      await this.cache.updateEventWithId(masterEventId, editedInstance);
+      return;
+    }
+
+    // Diff against what the occurrence looked like BEFORE the edit: the existing exception's values
+    // if there is one, otherwise the plain master occurrence. Using the master baseline for an
+    // exception would wrongly propagate that exception's own customisations to the whole series.
+    const existing = this.findOverrideForInstance(masterEventId, instanceDate);
+    const baseline = existing ? existing.event : projectOccurrence(master, instanceDate);
+    const delta = contentDelta(baseline, editedInstance);
+    if (isEmptyDelta(delta)) {
+      return;
+    }
+
+    // Update the master first; if the title/category changed this renames the master note and,
+    // via updateRecurringChildren, re-titles + relinks its children automatically.
+    await this.cache.updateEventWithId(masterEventId, applyContentDelta(master, delta));
+
+    // Apply the remaining (non-filename) fields to each override, re-fetched so we see any relink.
+    const forChildren = childSafeDelta(delta);
+    if (isEmptyDelta(forChildren)) {
+      return;
+    }
+    for (const child of this.findRecurringChildren(masterEventId)) {
+      await this.cache.updateEventWithId(child.id, applyContentDelta(child.event, forChildren));
+    }
+  }
+
+  /**
+   * Single entry point for a scoped recurring edit. Callers pass the id of whatever occurrence the
+   * user acted on — a master occurrence OR an existing exception — plus the original instance date,
+   * the new occurrence data, and the chosen scope. This resolves the series and applies the scope;
+   * all scope-specific behaviour lives here so callers stay trivial.
+   */
+  public async applyScopedEdit(
+    eventId: string,
+    instanceDate: string,
+    editedInstance: OFCEvent,
+    scope: RecurringEditScope
+  ): Promise<void> {
+    const details = this.cache.store.getEventDetails(eventId);
+    if (!details) {
+      throw new Error('Event not found for scoped recurring edit.');
+    }
+    const masterId = this.findRecurringMasterId(eventId, details.event, details.calendarId);
+    if (!masterId) {
+      // Not part of a resolvable series — apply the edit to the event itself.
+      await this.cache.updateEventWithId(eventId, editedInstance);
+      return;
+    }
+    switch (scope) {
+      case 'this':
+        return this.modifyRecurringInstance(masterId, instanceDate, editedInstance);
+      case 'thisAndFollowing':
+        return this.applyThisAndFollowing(masterId, instanceDate, editedInstance);
+      case 'all':
+        return this.applyToAllEvents(masterId, instanceDate, editedInstance);
+    }
+  }
+
+  /**
+   * Builds the new "forward" master for a this-and-following split: the original series'
+   * recurrence rule, restarted on the split date, with the edited content/timing layered on.
+   */
+  private buildForwardMaster(
+    master: OFCEvent,
+    modified: OFCEvent,
+    splitDate: string,
+    followingSkip: string[]
+  ): OFCEvent {
+    const next: Record<string, unknown> = { ...master };
+
+    // Layer the edited content/timing from the modified single instance.
+    next.title = modified.title;
+    next.category = modified.category;
+    next.subCategory = modified.subCategory;
+    next.description = modified.description;
+    next.location = modified.location;
+    next.notify = modified.notify;
+    next.alarms = modified.alarms;
+    next.timezone = modified.timezone || master.timezone;
+
+    next.allDay = modified.allDay;
+    if (modified.allDay) {
+      delete next.startTime;
+      delete next.endTime;
+    } else if (modified.type === 'single' || 'startTime' in modified) {
+      next.startTime = (modified as { startTime?: string }).startTime;
+      next.endTime = (modified as { endTime?: string | null }).endTime;
+    }
+
+    // Strip per-instance / identity fields that must not carry onto a fresh master.
+    delete next.id;
+    delete next.uid;
+    delete next.recurrenceId;
+    delete next.recurringEventId;
+    delete next.caldavHref;
+    delete next.etag;
+    delete next.completed;
+    delete next.date;
+    delete next.endDate;
+
+    next.skipDates = followingSkip;
+
+    if (master.type === 'recurring') {
+      next.type = 'recurring';
+      next.startRecur = splitDate;
+      next.endRecur = master.endRecur; // keep the original series' tail end
+    } else if (master.type === 'rrule') {
+      next.type = 'rrule';
+      next.startDate = splitDate;
+      next.rrule = master.rrule; // keep the original rule (including any UNTIL)
+    }
+
+    return next as OFCEvent;
+  }
+
+  /** Adds/replaces an iCal UNTIL clause on an rrule string, ending inclusively on `endDate`. */
+  private withUntil(rrule: string, endDate: string): string {
+    const until = DateTime.fromISO(endDate).endOf('day').toUTC().toFormat("yyyyMMdd'T'HHmmss'Z'");
+    const withoutUntil = rrule
+      .split(';')
+      .filter(part => !/^\s*UNTIL=/i.test(part))
+      .join(';');
+    return `${withoutUntil};UNTIL=${until}`;
+  }
+
+  private truncateMaster(event: OFCEvent, dayBefore: string, priorSkip: string[]): OFCEvent {
+    if (event.type === 'recurring') {
+      return { ...event, endRecur: dayBefore, skipDates: priorSkip };
+    }
+    if (event.type === 'rrule') {
+      return { ...event, rrule: this.withUntil(event.rrule, dayBefore), skipDates: priorSkip };
+    }
+    return event;
+  }
+
+  /**
+   * Splits a recurring series at `instanceDate` ("This and following events").
+   * The original master is truncated to end the day before the split (or deleted if the split is
+   * at its first occurrence); a new master carrying the edited fields starts on the split date and
+   * inherits the original tail end. Overrides on/after the split are relinked to the new master.
+   * @param masterEventId Session ID of the master recurring event.
+   * @param instanceDate The occurrence date where the series splits (inclusive of the new series).
+   * @param modifiedInstance The edited single-occurrence data to apply forward.
+   */
+  public async applyThisAndFollowing(
+    masterEventId: string,
+    instanceDate: string,
+    modifiedInstance: OFCEvent
+  ): Promise<void> {
+    const details = this.cache.store.getEventDetails(masterEventId);
+    if (!details) {
+      throw new Error('Master event not found for this-and-following split.');
+    }
+    const { calendarId, event: masterEvent } = details;
+    if (masterEvent.type !== 'recurring' && masterEvent.type !== 'rrule') {
+      throw new Error('Cannot split a non-recurring event.');
+    }
+
+    const dayBefore = DateTime.fromISO(instanceDate).minus({ days: 1 }).toISODate();
+    if (!dayBefore) {
+      throw new Error(`Invalid instance date for split: ${instanceDate}`);
+    }
+
+    // Capture existing overrides before mutating the master.
+    const children = this.findRecurringChildren(masterEventId);
+
+    // Partition the master's EXDATEs around the split (ISO YYYY-MM-DD strings compare lexically).
+    const masterSkip = masterEvent.skipDates || [];
+    const priorSkip = masterSkip.filter(d => d < instanceDate);
+    const followingSkip = masterSkip.filter(d => d >= instanceDate);
+
+    // 1. Create the new forward master carrying the edited fields.
+    this.cache.isBulkUpdating = true;
+    const forwardMaster = this.buildForwardMaster(
+      masterEvent,
+      modifiedInstance,
+      instanceDate,
+      followingSkip
+    );
+    const [createdMaster, createdLocation] =
+      await PluginState.getProviderRegistry().createEventInProvider(
+        calendarId,
+        this.cache.enhancer.prepareForStorage(forwardMaster)
+      );
+    const enhancedNewMaster = this.cache.enhancer.enhance(createdMaster);
+    const newMasterId = this.cache.generateId();
+    this.cache.store.add({
+      calendarId,
+      location: createdLocation,
+      id: newMasterId,
+      event: enhancedNewMaster
+    });
+    this.cache.updateQueue.toAdd.set(newMasterId, {
+      id: newMasterId,
+      calendarId,
+      event: enhancedNewMaster
+    });
+
+    // Link id used by child overrides (filename for local calendars, else uid/id).
+    const newLinkId =
+      createdLocation?.file?.path.split('/').pop() ?? createdMaster.uid ?? createdMaster.id;
+
+    // 2. Relink overrides on/after the split to the new master; earlier ones stay put.
+    if (newLinkId) {
+      for (const child of children) {
+        const childEvent = child.event;
+        if (childEvent.type !== 'single') continue;
+        const childDate = childEvent.recurrenceId || childEvent.date;
+        if (childDate && childDate >= instanceDate) {
+          await this.cache.processEvent(child.id, e => ({ ...e, recurringEventId: newLinkId }), {
+            silent: true
+          });
+        }
+      }
+    }
+
+    // 3. Truncate the original master to stop before the split — or delete it entirely if the
+    //    split lands on its very first occurrence (nothing left before it).
+    const masterStart =
+      masterEvent.type === 'recurring' ? masterEvent.startRecur : masterEvent.startDate;
+    const hasEarlierOccurrences = !masterStart || masterStart < instanceDate;
+
+    if (hasEarlierOccurrences) {
+      await this.cache.processEvent(
+        masterEventId,
+        e => this.truncateMaster(e, dayBefore, priorSkip),
+        { silent: true }
+      );
+    } else {
+      await this.cache.deleteEvent(masterEventId, { silent: true, force: true });
     }
   }
 

@@ -104,6 +104,7 @@ export async function openEventContextMenu(
     );
     addActionGroup(menu, await buildProviderActions(provider, context), hasPriorItems);
     addActionGroup(menu, buildNavigationActions(plugin, context), hasPriorItems);
+    addActionGroup(menu, buildRecurringActions(plugin, context), hasPriorItems);
     addActionGroup(menu, buildDeleteActions(plugin, context), hasPriorItems);
   }
 
@@ -201,6 +202,30 @@ function buildNavigationActions(
         }
         void import('../../utils/eventActions').then(({ openFileForEvent }) =>
           openFileForEvent(PluginState.getCache(), plugin.app, context.eventId)
+        );
+      }
+    }
+  ];
+}
+
+function buildRecurringActions(
+  plugin: FullCalendarPlugin,
+  context: ProviderEventContext
+): ActionGroup {
+  // Left-click edits a single occurrence (Google-style); this entry edits the whole series,
+  // including its recurrence rule. Offered on the recurring master itself.
+  if (context.event.type !== 'recurring' && context.event.type !== 'rrule') {
+    return [];
+  }
+
+  return [
+    {
+      id: 'recurring:edit-series',
+      title: t('ui.view.contextMenu.editSeries'),
+      icon: 'repeat',
+      run: () => {
+        void import('../modals/event_modal').then(({ launchEditModal }) =>
+          launchEditModal(plugin, context.eventId)
         );
       }
     }

@@ -98,7 +98,8 @@ describe('RecurringEventManager', () => {
       },
       generateId: jest.fn().mockReturnValue('override-session-id'),
       enhancer: {
-        enhance: jest.fn((event: OFCEvent) => event)
+        enhance: jest.fn((event: OFCEvent) => event),
+        prepareForStorage: jest.fn((event: OFCEvent) => event)
       },
       store: {
         getEventDetails: jest.fn(),
@@ -326,6 +327,436 @@ describe('RecurringEventManager', () => {
         event: overrideEvent,
         calendarId: 'test-calendar'
       });
+    });
+
+    it('stamps recurrenceId on local overrides so they stay linked to the series', async () => {
+      (mockProvider.getCapabilities as jest.Mock).mockReturnValue({
+        canCreate: true,
+        canEdit: true,
+        canDelete: true
+        // no ownsRecurringInstanceOverrides -> local emulation path
+      });
+      (PluginState.getProviderRegistry().getSource as jest.Mock).mockReturnValue({
+        type: 'local',
+        id: 'test-calendar',
+        directory: 'events'
+      });
+      (PluginState.getProviderRegistry().getInstance as jest.Mock).mockReturnValue(mockProvider);
+      const createInstanceOverrideInProvider = jest.fn().mockResolvedValue([overrideEvent, null]);
+      (
+        PluginState.getProviderRegistry() as unknown as {
+          createInstanceOverrideInProvider: jest.Mock;
+        }
+      ).createInstanceOverrideInProvider = createInstanceOverrideInProvider;
+
+      (mockCache.store.getEventDetails as jest.Mock).mockReturnValue({
+        id: 'master-session-id',
+        calendarId: 'test-calendar',
+        event: masterEvent,
+        location: null
+      });
+
+      await manager.modifyRecurringInstance('master-session-id', '2026-06-08', overrideEvent);
+
+      expect(createInstanceOverrideInProvider).toHaveBeenCalledWith(
+        'test-calendar',
+        masterEvent,
+        '2026-06-08',
+        expect.objectContaining({ recurrenceId: '2026-06-08' })
+      );
+      // Local path writes the master's skipDate to disk via processEvent.
+      const cacheMocks = mockCache as unknown as { processEvent: jest.Mock };
+      expect(cacheMocks.processEvent).toHaveBeenCalledWith(
+        'master-session-id',
+        expect.any(Function),
+        { silent: true }
+      );
+    });
+
+    it('updates an existing override in place instead of creating a duplicate (upsert)', async () => {
+      (PluginState.getProviderRegistry().getSource as jest.Mock).mockReturnValue({
+        type: 'local',
+        id: 'test-calendar',
+        directory: 'events'
+      });
+      (PluginState.getProviderRegistry().getInstance as jest.Mock).mockReturnValue(mockProvider);
+      const createInstanceOverrideInProvider = jest.fn();
+      (
+        PluginState.getProviderRegistry() as unknown as {
+          createInstanceOverrideInProvider: jest.Mock;
+        }
+      ).createInstanceOverrideInProvider = createInstanceOverrideInProvider;
+
+      const existingOverride = {
+        id: 'existing-override',
+        calendarId: 'test-calendar',
+        location: null,
+        event: {
+          type: 'single',
+          title: 'Weekly Remote Meeting moved',
+          uid: 'remote-master',
+          recurringEventId: 'remote-master',
+          recurrenceId: '2026-06-08',
+          date: '2026-06-08',
+          endDate: null,
+          allDay: false,
+          startTime: '10:00',
+          endTime: '11:00'
+        } as OFCEvent
+      };
+
+      (mockCache.store.getEventDetails as jest.Mock).mockReturnValue({
+        id: 'master-session-id',
+        calendarId: 'test-calendar',
+        event: masterEvent,
+        location: null
+      });
+      (mockCache.store.getAllEvents as jest.Mock).mockReturnValue([existingOverride]);
+
+      await manager.modifyRecurringInstance('master-session-id', '2026-06-08', overrideEvent);
+
+      const cacheMocks = mockCache as unknown as { updateEventWithId: jest.Mock };
+      expect(cacheMocks.updateEventWithId).toHaveBeenCalledWith('existing-override', overrideEvent);
+      expect(createInstanceOverrideInProvider).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('applyThisAndFollowing', () => {
+    const masterEvent: OFCEvent = {
+      type: 'recurring',
+      title: 'Weekly Meeting',
+      daysOfWeek: ['M'],
+      startRecur: '2026-06-01',
+      endRecur: undefined,
+      endDate: null,
+      allDay: false,
+      startTime: '09:00',
+      endTime: '10:00',
+      skipDates: ['2026-06-15', '2026-07-06']
+    };
+
+    const childBefore = {
+      id: 'child-before',
+      calendarId: 'test-calendar',
+      location: null,
+      event: {
+        type: 'single',
+        title: 'Weekly Meeting',
+        date: '2026-06-08',
+        recurrenceId: '2026-06-08',
+        recurringEventId: 'Weekly Meeting',
+        endDate: null,
+        allDay: false,
+        startTime: '09:00',
+        endTime: '10:00'
+      } as OFCEvent
+    };
+
+    const childAfter = {
+      id: 'child-after',
+      calendarId: 'test-calendar',
+      location: null,
+      event: {
+        type: 'single',
+        title: 'Weekly Meeting',
+        date: '2026-06-29',
+        recurrenceId: '2026-06-29',
+        recurringEventId: 'Weekly Meeting',
+        endDate: null,
+        allDay: false,
+        startTime: '09:00',
+        endTime: '10:00'
+      } as OFCEvent
+    };
+
+    const modifiedInstance: OFCEvent = {
+      type: 'single',
+      title: 'Weekly Meeting',
+      date: '2026-06-22',
+      endDate: null,
+      allDay: false,
+      startTime: '10:30',
+      endTime: '11:30'
+    };
+
+    let createEventInProvider: jest.Mock;
+
+    beforeEach(() => {
+      (PluginState.getProviderRegistry().getSource as jest.Mock).mockReturnValue({
+        type: 'local',
+        id: 'test-calendar',
+        directory: 'events'
+      });
+      (PluginState.getProviderRegistry().getInstance as jest.Mock).mockReturnValue(mockProvider);
+
+      createEventInProvider = jest
+        .fn()
+        .mockResolvedValue([
+          masterEvent,
+          { file: { path: 'events/(Every M) Weekly Meeting-_-_-1.md' } }
+        ]);
+      (
+        PluginState.getProviderRegistry() as unknown as { createEventInProvider: jest.Mock }
+      ).createEventInProvider = createEventInProvider;
+
+      (mockCache.store.getEventDetails as jest.Mock).mockReturnValue({
+        id: 'master-session-id',
+        calendarId: 'test-calendar',
+        event: masterEvent,
+        location: { path: 'events/(Every M) Weekly Meeting.md', lineNumber: undefined }
+      });
+      (mockCache.store.getAllEvents as jest.Mock).mockReturnValue([childBefore, childAfter]);
+    });
+
+    it('creates a forward master starting on the split date with the edited timing', async () => {
+      await manager.applyThisAndFollowing('master-session-id', '2026-06-22', modifiedInstance);
+
+      expect(createEventInProvider).toHaveBeenCalledTimes(1);
+      const [calId, forward] = createEventInProvider.mock.calls[0] as [string, OFCEvent];
+      expect(calId).toBe('test-calendar');
+      expect(forward).toMatchObject({
+        type: 'recurring',
+        daysOfWeek: ['M'],
+        startRecur: '2026-06-22',
+        skipDates: ['2026-07-06'], // only the EXDATE on/after the split moves forward
+        allDay: false,
+        startTime: '10:30',
+        endTime: '11:30'
+      });
+    });
+
+    it('truncates the original master to end the day before the split', async () => {
+      await manager.applyThisAndFollowing('master-session-id', '2026-06-22', modifiedInstance);
+
+      const calls = (mockCache as unknown as { processEvent: jest.Mock }).processEvent.mock
+        .calls as Array<[string, (e: OFCEvent) => OFCEvent, unknown]>;
+      const masterCall = calls.find(c => c[0] === 'master-session-id');
+      expect(masterCall).toBeDefined();
+      const truncated = masterCall![1](masterEvent);
+      expect(truncated).toMatchObject({
+        endRecur: '2026-06-21',
+        skipDates: ['2026-06-15'] // only the earlier EXDATE stays
+      });
+    });
+
+    it('relinks only overrides on/after the split to the new master', async () => {
+      await manager.applyThisAndFollowing('master-session-id', '2026-06-22', modifiedInstance);
+
+      const calls = (mockCache as unknown as { processEvent: jest.Mock }).processEvent.mock
+        .calls as Array<[string, (e: OFCEvent) => OFCEvent, unknown]>;
+      const afterCall = calls.find(c => c[0] === 'child-after');
+      const beforeCall = calls.find(c => c[0] === 'child-before');
+
+      expect(afterCall).toBeDefined();
+      expect(beforeCall).toBeUndefined();
+      const relinked = afterCall![1](childAfter.event);
+      expect(relinked.recurringEventId).toBe('(Every M) Weekly Meeting-_-_-1.md');
+    });
+  });
+
+  describe('applyToAllEvents', () => {
+    const masterEvent: OFCEvent = {
+      type: 'recurring',
+      title: 'Weekly Meeting',
+      daysOfWeek: ['M'],
+      startRecur: '2026-06-01',
+      endDate: null,
+      allDay: false,
+      startTime: '09:00',
+      endTime: '10:00',
+      skipDates: ['2026-06-15', '2026-06-22']
+    };
+
+    const makeChild = (id: string, date: string, title: string) => ({
+      id,
+      calendarId: 'test-calendar',
+      location: null,
+      event: {
+        type: 'single',
+        title,
+        date,
+        recurrenceId: date,
+        recurringEventId: 'Weekly Meeting',
+        endDate: null,
+        allDay: false,
+        startTime: '09:00',
+        endTime: '10:00'
+      } as OFCEvent
+    });
+
+    const child1 = makeChild('child-1', '2026-06-15', 'Custom title'); // customised exception
+    const child2 = makeChild('child-2', '2026-06-22', 'Weekly Meeting');
+
+    beforeEach(() => {
+      (PluginState.getProviderRegistry().getSource as jest.Mock).mockReturnValue({
+        type: 'local',
+        id: 'test-calendar',
+        directory: 'events'
+      });
+      (PluginState.getProviderRegistry().getInstance as jest.Mock).mockReturnValue(mockProvider);
+      (mockCache.store.getEventDetails as jest.Mock).mockReturnValue({
+        id: 'master-session-id',
+        calendarId: 'test-calendar',
+        event: masterEvent,
+        location: { path: 'events/(Every M) Weekly Meeting.md', lineNumber: undefined }
+      });
+      (mockCache.store.getAllEvents as jest.Mock).mockReturnValue([child1, child2]);
+    });
+
+    it('applies a time change to the master AND every existing exception', async () => {
+      const edited: OFCEvent = {
+        type: 'single',
+        title: 'Weekly Meeting',
+        date: '2026-06-08',
+        endDate: null,
+        allDay: false,
+        startTime: '11:00',
+        endTime: '12:00'
+      };
+
+      await manager.applyToAllEvents('master-session-id', '2026-06-08', edited);
+
+      const updates = (mockCache as unknown as { updateEventWithId: jest.Mock }).updateEventWithId
+        .mock.calls as Array<[string, OFCEvent]>;
+
+      const master = updates.find(c => c[0] === 'master-session-id');
+      expect(master?.[1]).toMatchObject({
+        type: 'recurring',
+        startTime: '11:00',
+        endTime: '12:00'
+      });
+
+      const c1 = updates.find(c => c[0] === 'child-1');
+      const c2 = updates.find(c => c[0] === 'child-2');
+      // Both exceptions get the new time...
+      expect(c1?.[1]).toMatchObject({ startTime: '11:00', endTime: '12:00' });
+      expect(c2?.[1]).toMatchObject({ startTime: '11:00', endTime: '12:00' });
+      // ...but an exception's own customised title is preserved (only changed fields propagate).
+      expect(c1?.[1].title).toBe('Custom title');
+    });
+
+    it('is a no-op when nothing propagatable changed (only the date moved)', async () => {
+      const edited: OFCEvent = {
+        type: 'single',
+        title: 'Weekly Meeting',
+        date: '2026-06-09',
+        endDate: null,
+        allDay: false,
+        startTime: '09:00',
+        endTime: '10:00'
+      };
+
+      await manager.applyToAllEvents('master-session-id', '2026-06-08', edited);
+
+      expect(
+        (mockCache as unknown as { updateEventWithId: jest.Mock }).updateEventWithId
+      ).not.toHaveBeenCalled();
+    });
+
+    it('diffs an exception edit against the exception, not the master, so it cannot clobber others', async () => {
+      const masterWithLoc: OFCEvent = { ...masterEvent, location: 'Main room' };
+      const exception = {
+        id: 'child-1',
+        calendarId: 'test-calendar',
+        location: null,
+        event: {
+          type: 'single',
+          title: 'Weekly Meeting',
+          location: 'Side room',
+          date: '2026-06-15',
+          recurrenceId: '2026-06-15',
+          recurringEventId: 'Weekly Meeting',
+          endDate: null,
+          allDay: false,
+          startTime: '09:00',
+          endTime: '10:00'
+        } as OFCEvent
+      };
+      (mockCache.store.getEventDetails as jest.Mock).mockReturnValue({
+        id: 'master-session-id',
+        calendarId: 'test-calendar',
+        event: masterWithLoc,
+        location: { path: 'events/(Every M) Weekly Meeting.md', lineNumber: undefined }
+      });
+      (mockCache.store.getAllEvents as jest.Mock).mockReturnValue([exception]);
+
+      // User edits the exception on 2026-06-15: keeps its 'Side room', changes only the time.
+      const edited: OFCEvent = {
+        type: 'single',
+        title: 'Weekly Meeting',
+        location: 'Side room',
+        date: '2026-06-15',
+        endDate: null,
+        allDay: false,
+        startTime: '11:00',
+        endTime: '12:00'
+      };
+      await manager.applyToAllEvents('master-session-id', '2026-06-15', edited);
+
+      const updates = (mockCache as unknown as { updateEventWithId: jest.Mock }).updateEventWithId
+        .mock.calls as Array<[string, OFCEvent]>;
+      const master = updates.find(c => c[0] === 'master-session-id');
+      expect(master?.[1]).toMatchObject({ startTime: '11:00' });
+      // The exception's own 'Side room' must NOT leak onto the master (its 'Main room' is kept).
+      expect(master?.[1].location).toBe('Main room');
+    });
+  });
+
+  describe('applyScopedEdit', () => {
+    it('resolves the master from an exception id and dispatches the scope to the series', async () => {
+      const masterStored = {
+        id: 'master-1',
+        calendarId: 'test-calendar',
+        location: { path: 'events/(Every M) Weekly Meeting.md', lineNumber: undefined },
+        event: {
+          type: 'recurring',
+          title: 'Weekly Meeting',
+          uid: 'Weekly Meeting',
+          daysOfWeek: ['M'],
+          startRecur: '2026-06-01',
+          endDate: null,
+          allDay: false,
+          startTime: '09:00',
+          endTime: '10:00',
+          skipDates: ['2026-06-15']
+        } as OFCEvent
+      };
+      const override = {
+        id: 'override-1',
+        calendarId: 'test-calendar',
+        location: null,
+        event: {
+          type: 'single',
+          title: 'Weekly Meeting',
+          recurringEventId: 'Weekly Meeting',
+          recurrenceId: '2026-06-15',
+          date: '2026-06-15',
+          endDate: null,
+          allDay: false,
+          startTime: '09:00',
+          endTime: '10:00'
+        } as OFCEvent
+      };
+      (mockCache.store.getEventDetails as jest.Mock).mockImplementation((id: string) =>
+        id === 'master-1' ? masterStored : id === 'override-1' ? override : undefined
+      );
+      (mockCache.store.getAllEvents as jest.Mock).mockReturnValue([override, masterStored]);
+
+      const edited: OFCEvent = {
+        type: 'single',
+        title: 'Weekly Meeting',
+        date: '2026-06-15',
+        endDate: null,
+        allDay: false,
+        startTime: '11:00',
+        endTime: '12:00'
+      };
+      await manager.applyScopedEdit('override-1', '2026-06-15', edited, 'all');
+
+      const updates = (mockCache as unknown as { updateEventWithId: jest.Mock }).updateEventWithId
+        .mock.calls as Array<[string, OFCEvent]>;
+      // The RESOLVED master (master-1) is updated — not the clicked override treated as a master.
+      expect(updates.find(c => c[0] === 'master-1')?.[1]).toMatchObject({ startTime: '11:00' });
     });
   });
 

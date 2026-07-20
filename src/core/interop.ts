@@ -152,8 +152,16 @@ export function toEventInput(
     extendedProps: {
       uid: event.uid,
       recurringEventId: event.recurringEventId,
+      recurrenceId: event.recurrenceId,
       category: event.category,
       subCategory: event.subCategory,
+      // Content fields carried so drag/resize can round-trip them (fromEventApi reads these back).
+      location: event.location,
+      description: event.description,
+      url: event.url,
+      notify: event.notify,
+      alarms: event.alarms,
+      display: event.display,
       isShadow: false // Flag to identify the real event
     },
     // Support for background events and other display types
@@ -573,8 +581,16 @@ export function fromEventApi(
     title: (extendedProps.cleanTitle as string | undefined) || event.title,
     category,
     subCategory, // Add subCategory here
+    // Preserve content fields across drag/resize (FullCalendar drops these unless we carry them).
+    location: extendedProps.location as string | undefined,
+    description: extendedProps.description as string | undefined,
+    url: extendedProps.url as string | undefined,
+    notify: extendedProps.notify as OFCEvent['notify'] | undefined,
+    alarms: extendedProps.alarms as OFCEvent['alarms'] | undefined,
+    display: extendedProps.display as OFCEvent['display'] | undefined,
     ...(event.allDay ? {} : { timezone: sourceZone }),
     recurringEventId: extendedProps.recurringEventId as string | undefined,
+    recurrenceId: extendedProps.recurrenceId as string | undefined,
     ...(event.allDay
       ? { allDay: true }
       : {

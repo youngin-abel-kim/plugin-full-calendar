@@ -1532,6 +1532,34 @@
         "button": "Move Sequence"
       },
       "cancel": "Cancel"
+    },
+    "recurringScope": {
+      "cancel": "Cancel",
+      "edit": {
+        "title": "Edit Recurring Event",
+        "description": "This is a recurring event. Which events do you want to change?"
+      },
+      "move": {
+        "title": "Move Recurring Event",
+        "description": "This is a recurring event. Which events do you want to move?"
+      },
+      "thisEvent": {
+        "name": "This event",
+        "description": "Only the occurrence on {{date}} changes. It becomes an exception that stays part of the series.",
+        "descriptionNoDate": "Only this occurrence changes. It becomes an exception that stays part of the series.",
+        "button": "This event"
+      },
+      "thisAndFollowing": {
+        "name": "This and following events",
+        "description": "This occurrence and all later ones change. The series is split starting on {{date}}.",
+        "descriptionNoDate": "This occurrence and all later ones change. The series is split here.",
+        "button": "This and following"
+      },
+      "allEvents": {
+        "name": "All events",
+        "description": "Every occurrence in the series changes.",
+        "button": "All events"
+      }
     }
   },
   "google": {
@@ -1628,6 +1656,7 @@
         "removeCheckbox": "移除复选框",
         "goToNote": "转到笔记",
         "delete": "删除",
+        "editSeries": "Edit series…",
         "noActions": "远程事件没有可用操作"
       }
     },

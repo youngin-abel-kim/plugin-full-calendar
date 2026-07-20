@@ -1327,6 +1327,34 @@
       },
       "cancel": "Cancel"
     },
+    "recurringScope": {
+      "edit": {
+        "title": "Edit Recurring Event",
+        "description": "This is a recurring event. Which events do you want to change?"
+      },
+      "move": {
+        "title": "Move Recurring Event",
+        "description": "This is a recurring event. Which events do you want to move?"
+      },
+      "thisEvent": {
+        "name": "This event",
+        "description": "Only the occurrence on {{date}} changes. It becomes an exception that stays part of the series.",
+        "descriptionNoDate": "Only this occurrence changes. It becomes an exception that stays part of the series.",
+        "button": "This event"
+      },
+      "thisAndFollowing": {
+        "name": "This and following events",
+        "description": "This occurrence and all later ones change. The series is split starting on {{date}}.",
+        "descriptionNoDate": "This occurrence and all later ones change. The series is split here.",
+        "button": "This and following"
+      },
+      "allEvents": {
+        "name": "All events",
+        "description": "Every occurrence in the series changes.",
+        "button": "All events"
+      },
+      "cancel": "Cancel"
+    },
     "workspace": {
       "title": {
         "create": "Create Workspace",
@@ -1695,6 +1723,7 @@
         "removeCheckbox": "Remove checkbox",
         "goToNote": "Go to note",
         "delete": "Delete",
+        "editSeries": "Edit series…",
         "noActions": "No actions available on remote events"
       }
     },

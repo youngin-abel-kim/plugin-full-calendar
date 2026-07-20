@@ -166,6 +166,35 @@ describe('interop toEventInput tests', () => {
       expect(timed.startTime).toBe('09:00');
       expect(timed.endTime).toBe('10:00');
     });
+
+    it('preserves content fields (location/description/url/reminders) across a drag', () => {
+      const settings: FullCalendarSettings = { ...DEFAULT_SETTINGS, displayTimezone: 'UTC' };
+
+      const eventApi = {
+        id: 'timed-content-1',
+        title: 'Standup',
+        allDay: false,
+        start: new Date('2026-05-10T09:00:00.000Z'),
+        end: new Date('2026-05-10T09:30:00.000Z'),
+        extendedProps: {
+          cleanTitle: 'Standup',
+          uid: 'uid-content',
+          sourceTimezone: 'UTC',
+          location: 'Room 1601',
+          description: 'Daily sync',
+          url: 'https://example.com/meet',
+          notify: { value: 15 },
+          alarms: [{ minutesBefore: 15, action: 'DISPLAY' }]
+        }
+      } as unknown as EventApi;
+
+      const result = fromEventApi(eventApi, settings);
+      expect(result.location).toBe('Room 1601');
+      expect(result.description).toBe('Daily sync');
+      expect(result.url).toBe('https://example.com/meet');
+      expect(result.notify).toEqual({ value: 15 });
+      expect(result.alarms).toEqual([{ minutesBefore: 15, action: 'DISPLAY' }]);
+    });
   });
 
   // ==========================================================================

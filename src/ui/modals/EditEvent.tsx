@@ -101,6 +101,11 @@ interface EditEventProps {
   deleteEvent?: () => Promise<void>;
   onAttemptEditInherited?: () => void;
   mode: 'create' | 'edit';
+  /**
+   * When editing a single occurrence of a recurring series, hide the recurrence controls so the
+   * user edits just this instance. The scope (this / following / all) is chosen on save.
+   */
+  hideRecurrence?: boolean;
 }
 
 function getInitialRecurrenceType(event?: Partial<OFCEvent>): RecurrenceType {
@@ -134,7 +139,8 @@ export const EditEvent = ({
   enableBackgroundEvents = false,
   enableReminders, // ADD THIS
   onAttemptEditInherited,
-  mode
+  mode,
+  hideRecurrence = false
 }: EditEventProps) => {
   const isChildOverride = !!initialEvent?.recurringEventId;
 
@@ -621,35 +627,39 @@ export const EditEvent = ({
               </div>
             )}
 
-            <div className="setting-item">
-              <div className="setting-item-info">
-                <div className="setting-item-name">
-                  {t('modals.editEvent.fields.repeats.label')}
+            {!hideRecurrence && (
+              <div className="setting-item">
+                <div className="setting-item-info">
+                  <div className="setting-item-name">
+                    {t('modals.editEvent.fields.repeats.label')}
+                  </div>
+                </div>
+                <div className="setting-item-control">
+                  <select
+                    value={recurrenceType}
+                    onChange={e => setRecurrenceType(e.target.value as RecurrenceType)}
+                    disabled={isDailyNoteCalendar}
+                    title={recurringTooltip}
+                  >
+                    <option value="none">
+                      {t('modals.editEvent.fields.repeats.options.none')}
+                    </option>
+                    <option value="daily">
+                      {t('modals.editEvent.fields.repeats.options.daily')}
+                    </option>
+                    <option value="weekly">
+                      {t('modals.editEvent.fields.repeats.options.weekly')}
+                    </option>
+                    <option value="monthly">
+                      {t('modals.editEvent.fields.repeats.options.monthly')}
+                    </option>
+                    <option value="yearly">
+                      {t('modals.editEvent.fields.repeats.options.yearly')}
+                    </option>
+                  </select>
                 </div>
               </div>
-              <div className="setting-item-control">
-                <select
-                  value={recurrenceType}
-                  onChange={e => setRecurrenceType(e.target.value as RecurrenceType)}
-                  disabled={isDailyNoteCalendar}
-                  title={recurringTooltip}
-                >
-                  <option value="none">{t('modals.editEvent.fields.repeats.options.none')}</option>
-                  <option value="daily">
-                    {t('modals.editEvent.fields.repeats.options.daily')}
-                  </option>
-                  <option value="weekly">
-                    {t('modals.editEvent.fields.repeats.options.weekly')}
-                  </option>
-                  <option value="monthly">
-                    {t('modals.editEvent.fields.repeats.options.monthly')}
-                  </option>
-                  <option value="yearly">
-                    {t('modals.editEvent.fields.repeats.options.yearly')}
-                  </option>
-                </select>
-              </div>
-            </div>
+            )}
             {isRecurring && (
               <div className="setting-item">
                 <div className="setting-item-info"></div>

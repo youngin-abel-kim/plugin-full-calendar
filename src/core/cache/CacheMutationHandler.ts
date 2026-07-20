@@ -1,6 +1,7 @@
 import { showNotice } from '../../utils/showNotice';
 import { PluginState } from '../PluginState';
 import { OFCEvent } from '../../types';
+import { RecurringEditScope } from '../../features/recur_events/recurringEdit';
 
 import { t } from '../../features/i18n/i18n';
 import { CacheEntry } from './types';
@@ -469,20 +470,64 @@ export class CacheMutationHandler {
     }
   }
 
-  async modifyRecurringInstance(
+  /**
+   * Shared boilerplate for recurring mutations: run the engine operation, flush the affected
+   * calendar, and record the milestone. Callers stay one line each.
+   */
+  private async runRecurringMutation(
     masterEventId: string,
-    instanceDate: string,
-    newEventData: OFCEvent
+    run: (
+      manager: Awaited<ReturnType<MutationContext['getRecurringEventManager']>>
+    ) => Promise<void>
   ): Promise<void> {
-    const originalDetails = this.ctx.store.getEventDetails(masterEventId);
-    const calendarId = originalDetails?.calendarId;
-    const eventForStorage = this.ctx.enhancer.prepareForStorage(newEventData);
+    const calendarId = this.ctx.store.getEventDetails(masterEventId)?.calendarId;
     const recurringManager = await this.ctx.getRecurringEventManager();
-    await recurringManager.modifyRecurringInstance(masterEventId, instanceDate, eventForStorage);
+    await run(recurringManager);
     this.ctx.flushUpdateQueue([], [], calendarId ? [calendarId] : []);
     if (calendarId) {
       await recordMilestoneAction('updated', calendarId);
     }
+  }
+
+  modifyRecurringInstance(
+    masterEventId: string,
+    instanceDate: string,
+    newEventData: OFCEvent
+  ): Promise<void> {
+    return this.runRecurringMutation(masterEventId, m =>
+      m.modifyRecurringInstance(masterEventId, instanceDate, newEventData)
+    );
+  }
+
+  applyThisAndFollowing(
+    masterEventId: string,
+    instanceDate: string,
+    editedInstance: OFCEvent
+  ): Promise<void> {
+    return this.runRecurringMutation(masterEventId, m =>
+      m.applyThisAndFollowing(masterEventId, instanceDate, editedInstance)
+    );
+  }
+
+  applyToAllEvents(
+    masterEventId: string,
+    instanceDate: string,
+    editedInstance: OFCEvent
+  ): Promise<void> {
+    return this.runRecurringMutation(masterEventId, m =>
+      m.applyToAllEvents(masterEventId, instanceDate, editedInstance)
+    );
+  }
+
+  applyScopedRecurringEdit(
+    masterEventId: string,
+    instanceDate: string,
+    editedInstance: OFCEvent,
+    scope: RecurringEditScope
+  ): Promise<void> {
+    return this.runRecurringMutation(masterEventId, m =>
+      m.applyScopedEdit(masterEventId, instanceDate, editedInstance, scope)
+    );
   }
 
   public async scheduleTask(taskId: string, date: Date, allDay = true): Promise<void> {

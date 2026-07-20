@@ -32,6 +32,7 @@ import { ConfirmModal } from './ConfirmModal';
 import { openOrCreateLinkedNote } from '../../utils/eventActions';
 import { t } from '../../features/i18n/i18n';
 import { LinkedNoteIndex } from '../../providers/utils/LinkedNoteIndex';
+import { projectOccurrence } from '../../features/recur_events/recurringEdit';
 
 export function launchCreateModal(
   plugin: FullCalendarPlugin,
@@ -152,6 +153,23 @@ export function launchEditModal(
   const calIdx = calendars.findIndex(({ id }) => id === calId);
   const availableCategories = PluginState.getCache().getAllCategories();
 
+  // When an occurrence of a recurring series is opened — whether a master occurrence or an existing
+  // exception — edit that instance (Google-style) and choose the scope (this / following / all) on
+  // save. A master occurrence is shown as a concrete single via projectOccurrence; an exception is
+  // already single. seriesInstanceDate is the ORIGINAL occurrence date the scope acts on.
+  const isSeriesMaster =
+    (eventToEdit.type === 'recurring' || eventToEdit.type === 'rrule') && !!instanceDate;
+  const isException =
+    eventToEdit.type === 'single' && !!(eventToEdit.recurringEventId || eventToEdit.recurrenceId);
+  const isSeriesOccurrence = isSeriesMaster || isException;
+  const seriesInstanceDate = isSeriesMaster
+    ? instanceDate
+    : eventToEdit.type === 'single'
+      ? (eventToEdit.recurrenceId ?? instanceDate ?? eventToEdit.date)
+      : undefined;
+  const initialEventForForm =
+    isSeriesMaster && instanceDate ? projectOccurrence(eventToEdit, instanceDate) : eventToEdit;
+
   new ReactModal(plugin.app, closeModal => {
     const onAttemptEditInherited = () => {
       new ConfirmModal(
@@ -178,19 +196,42 @@ export function launchEditModal(
 
     return Promise.resolve(
       React.createElement(EditEvent, {
-        initialEvent: eventToEdit,
+        initialEvent: initialEventForForm,
         calendars,
         defaultCalendarIndex: calIdx,
         availableCategories,
         enableCategory: PluginState.getSettings().enableAdvancedCategorization,
         enableBackgroundEvents: PluginState.getSettings().enableBackgroundEvents,
         enableReminders: PluginState.getSettings().enableReminders,
+        hideRecurrence: isSeriesOccurrence,
         submit: async (data, calendarIndex) => {
           try {
             const newCalendarSettingsId = calendars[calendarIndex].id;
             const oldCalendarSettingsId = eventDetails.calendarId;
+            const calendarChanged = newCalendarSettingsId !== oldCalendarSettingsId;
 
-            if (newCalendarSettingsId !== oldCalendarSettingsId) {
+            if (isSeriesOccurrence && seriesInstanceDate && !calendarChanged) {
+              // Editing one occurrence of a series: prompt for the Google-style scope on save,
+              // then hand the clicked event id + chosen scope to the single engine entry point.
+              const { RecurringScopeModal } = await import('./RecurringScopeModal');
+              new RecurringScopeModal(
+                plugin.app,
+                scope => {
+                  void PluginState.getCache().applyScopedRecurringEdit(
+                    eventId,
+                    seriesInstanceDate,
+                    data,
+                    scope
+                  );
+                },
+                seriesInstanceDate,
+                'edit'
+              ).open();
+              closeModal();
+              return;
+            }
+
+            if (calendarChanged) {
               await PluginState.getCache().moveEventToCalendar(
                 eventId,
                 newCalendarSettingsId,
