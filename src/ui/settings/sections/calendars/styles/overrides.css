@@ -161,6 +161,45 @@
     align-items: center;
 }
 
+/* Event location line, rendered under the title in eventDidMount. */
+.ofc-calendar-shell .ofc-event-location,
+.ofc-embedded-calendar-container .ofc-event-location {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    margin-top: 1px;
+    font-size: 0.85em;
+    line-height: 1.15;
+    opacity: 0.85;
+    min-width: 0;
+}
+
+.ofc-calendar-shell .ofc-event-location-text,
+.ofc-embedded-calendar-container .ofc-event-location-text {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.ofc-calendar-shell .ofc-event-location-icon,
+.ofc-embedded-calendar-container .ofc-event-location-icon {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+}
+
+.ofc-calendar-shell .ofc-event-location-icon svg,
+.ofc-embedded-calendar-container .ofc-event-location-icon svg {
+    width: 0.9em;
+    height: 0.9em;
+}
+
+/* In the list view the location sits inside the title cell. */
+.ofc-calendar-shell .fc-list-event-title .ofc-event-location,
+.ofc-embedded-calendar-container .fc-list-event-title .ofc-event-location {
+    margin-top: 2px;
+}
+
 .ofc-calendar-shell .ofc-task-completed .fc-event-title,
 .ofc-calendar-shell .ofc-task-completed .fc-list-event-title,
 .ofc-calendar-shell .ofc-task-skipped .fc-event-title,

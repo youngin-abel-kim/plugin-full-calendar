@@ -23,9 +23,10 @@ import type {
   LocaleSingularArg
 } from '@fullcalendar/core';
 
-import { Menu, activeDocument, type App } from 'obsidian';
+import { Menu, activeDocument, setIcon, type App } from 'obsidian';
 import type { PluginDef } from '@fullcalendar/core';
 import type { RecurringInstanceState } from '../../../../providers/Provider';
+import { formatLocationLabel } from '../../../../utils/locationLabel';
 import { createDateNavigation } from '../../../../features/navigation/DateNavigation';
 import {
   patchRRuleTimezoneExpansion,
@@ -1043,6 +1044,24 @@ export async function renderCalendar(
 
           container?.addClass('ofc-has-checkbox');
           container?.prepend(checkbox);
+        }
+      }
+
+      // Show the event's location as a secondary line, when one is set.
+      const locationRaw: unknown = event.extendedProps.location;
+      if (typeof locationRaw === 'string' && locationRaw.trim()) {
+        const locationHost =
+          el.querySelector('.fc-event-title-container') || el.querySelector('.fc-list-event-title');
+        if (locationHost && !locationHost.querySelector('.ofc-event-location')) {
+          const locationEl = containerEl.ownerDocument.createElement('div');
+          locationEl.addClass('ofc-event-location');
+          const iconEl = locationEl.createSpan({ cls: 'ofc-event-location-icon' });
+          setIcon(iconEl, 'map-pin');
+          locationEl.createSpan({
+            cls: 'ofc-event-location-text',
+            text: formatLocationLabel(locationRaw)
+          });
+          locationHost.appendChild(locationEl);
         }
       }
     },
