@@ -198,19 +198,12 @@ export const EditEvent = ({
     initialEvent?.type === 'recurring' ? initialEvent.repeatInterval || 1 : 1
   );
   // START ADDITION
+  // Single reminder value: drives both the local Obsidian notify and, for
+  // providers that support them, the provider alarm.
   const [notifyValue, setNotifyValue] = useState(
-    initialEvent?.notify?.value !== undefined
-      ? initialEvent.notify.value
-      : mode === 'create'
-        ? PluginState.getSettings().defaultReminderMinutes
-        : ''
-  );
-  const [providerNotifyValue, setProviderNotifyValue] = useState(
-    initialEvent?.alarms?.[0]?.minutesBefore !== undefined
-      ? initialEvent.alarms[0].minutesBefore
-      : initialEvent?.notify?.value !== undefined
-        ? initialEvent.notify.value
-        : ''
+    initialEvent?.notify?.value ??
+      initialEvent?.alarms?.[0]?.minutesBefore ??
+      (mode === 'create' ? PluginState.getSettings().defaultReminderMinutes : '')
   );
   // END ADDITION
   type MonthlyMode = 'dayOfMonth' | 'onThe';
@@ -339,8 +332,8 @@ export const EditEvent = ({
 
       notify: notifyValue !== '' ? { value: Number(notifyValue) } : undefined,
       alarms:
-        supportsProviderNotifications && providerNotifyValue !== ''
-          ? [{ minutesBefore: Number(providerNotifyValue), action: 'DISPLAY' }]
+        supportsProviderNotifications && notifyValue !== ''
+          ? [{ minutesBefore: Number(notifyValue), action: 'DISPLAY' }]
           : undefined,
       ...timeInfo,
       ...eventData
@@ -548,28 +541,11 @@ export const EditEvent = ({
                   title="Minutes before the event starts"
                 />
               </label>
-              {supportsProviderNotifications && (
-                <label className="ofc-notify-field">
-                  <span>Calendar provider reminder</span>
-                  <input
-                    type="number"
-                    min="0"
-                    max="10080"
-                    placeholder="Minutes before start"
-                    value={providerNotifyValue}
-                    onChange={e => setProviderNotifyValue(e.target.value)}
-                    title="Minutes before the event starts"
-                  />
-                </label>
-              )}
               <select
                 onChange={e => {
                   const val = e.target.value;
                   if (val) {
                     setNotifyValue(val);
-                    if (supportsProviderNotifications) {
-                      setProviderNotifyValue(val);
-                    }
                   }
                 }}
                 value="" // Always reset to allow re-selection
