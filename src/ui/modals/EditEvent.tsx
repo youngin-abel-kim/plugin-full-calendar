@@ -199,7 +199,11 @@ export const EditEvent = ({
   );
   // START ADDITION
   const [notifyValue, setNotifyValue] = useState(
-    initialEvent?.notify?.value !== undefined ? initialEvent.notify.value : ''
+    initialEvent?.notify?.value !== undefined
+      ? initialEvent.notify.value
+      : mode === 'create'
+        ? PluginState.getSettings().defaultReminderMinutes
+        : ''
   );
   const [providerNotifyValue, setProviderNotifyValue] = useState(
     initialEvent?.alarms?.[0]?.minutesBefore !== undefined
@@ -534,7 +538,6 @@ export const EditEvent = ({
             </div>
             <div className="setting-item-control ofc-notify-group">
               <label className="ofc-notify-field">
-                <span>Obsidian reminder</span>
                 <input
                   type="number"
                   min="0"
