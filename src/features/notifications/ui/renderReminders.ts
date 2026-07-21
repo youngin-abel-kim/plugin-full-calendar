@@ -13,7 +13,7 @@ import { createDescWithDocs, createDocsLinksFragment } from '../../../ui/setting
 export function renderRemindersSettings(
   containerEl: HTMLElement,
   _plugin: FullCalendarPlugin,
-  rerender: () => void
+  _rerender: () => void
 ): void {
   new Setting(containerEl)
     .setName(t('settings.reminders.title'))
@@ -37,24 +37,21 @@ export function renderRemindersSettings(
       toggle.onChange(async val => {
         PluginState.getSettings().enableDefaultReminder = val;
         await PluginState.saveSettings();
-        rerender();
       });
     });
 
-  if (PluginState.getSettings().enableDefaultReminder) {
-    new Setting(containerEl)
-      .setName(t('settings.reminders.defaultTime.label'))
-      .setDesc(t('settings.reminders.defaultTime.description'))
-      .addText(text => {
-        text.inputEl.type = 'number';
-        text.setValue(String(PluginState.getSettings().defaultReminderMinutes));
-        text.onChange(val => {
-          const parsed = parseInt(val, 10);
-          if (!isNaN(parsed) && parsed >= 0) {
-            PluginState.getSettings().defaultReminderMinutes = parsed;
-            void PluginState.saveSettings(false);
-          }
-        });
+  new Setting(containerEl)
+    .setName(t('settings.reminders.defaultTime.label'))
+    .setDesc(t('settings.reminders.defaultTime.description'))
+    .addText(text => {
+      text.inputEl.type = 'number';
+      text.setValue(String(PluginState.getSettings().defaultReminderMinutes));
+      text.onChange(val => {
+        const parsed = parseInt(val, 10);
+        if (!isNaN(parsed) && parsed >= 0) {
+          PluginState.getSettings().defaultReminderMinutes = parsed;
+          void PluginState.saveSettings(false);
+        }
       });
-  }
+    });
 }
