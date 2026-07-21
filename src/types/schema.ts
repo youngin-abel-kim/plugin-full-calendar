@@ -59,9 +59,20 @@ export const TimeSchema = z.discriminatedUnion('allDay', [
   })
 ]);
 
+// Frontmatter values that YAML parses as a bare number (e.g. an unquoted room
+// number `1601`) are coerced to a string so the event still validates. Values
+// that are neither string nor number — an unquoted `[[wikilink]]` (parsed as a
+// YAML list), `yes`/`no` (a boolean) — are rejected rather than silently
+// flattened; an empty `field:` line (null) is treated as absent.
+const looseString = z.union([z.string(), z.number()]).transform(v => String(v));
+const looseOptionalString = z
+  .union([z.string(), z.number(), z.null()])
+  .transform(v => (v === null ? undefined : String(v)))
+  .optional();
+
 // MODIFICATION HAPPENS HERE
 export const CommonSchema = z.object({
-  title: z.string(), // This will now store the CLEAN title.
+  title: looseString, // This will now store the CLEAN title.
   id: z.string().optional(),
   uid: z.string().optional(),
   caldavHref: z.string().optional(),
@@ -75,9 +86,9 @@ export const CommonSchema = z.object({
   display: z
     .enum(['auto', 'block', 'list-item', 'background', 'inverse-background', 'none'])
     .optional(), // Support for background events
-  description: z.string().optional(),
-  url: z.string().optional(),
-  location: z.string().optional(),
+  description: looseOptionalString,
+  url: looseOptionalString,
+  location: looseOptionalString,
   notify: z
     .object({
       value: z.number().min(0).max(1440)

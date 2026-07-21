@@ -387,6 +387,38 @@ describe('schema parsing tests', () => {
     });
   });
 
+  describe('lenient string coercion', () => {
+    const base = { date: '2021-01-01', allDay: true } as const;
+
+    it('coerces a bare numeric location (YAML-parsed room number) to a string', () => {
+      const ev = parseEvent({ title: 'Test', ...base, location: 1601 });
+      expect(ev.location).toBe('1601');
+    });
+
+    it('coerces a bare numeric title to a string', () => {
+      const ev = parseEvent({ title: 2024, ...base });
+      expect(ev.title).toBe('2024');
+    });
+
+    it('leaves a normal string location untouched', () => {
+      const ev = parseEvent({ title: 'Test', ...base, location: '16F Room' });
+      expect(ev.location).toBe('16F Room');
+    });
+
+    it('treats an empty (null) location as absent rather than dropping the event', () => {
+      const ev = parseEvent({ title: 'Test', ...base, location: null });
+      expect(ev.location).toBeUndefined();
+    });
+
+    it('rejects a non-scalar location (e.g. a wikilink parsed as a list) instead of flattening it', () => {
+      expect(() => parseEvent({ title: 'Test', ...base, location: ['[[Room]]'] })).toThrow();
+    });
+
+    it('rejects a boolean location instead of coercing it to "false"', () => {
+      expect(() => parseEvent({ title: 'Test', ...base, location: false })).toThrow();
+    });
+  });
+
   describe('property-based tests', () => {
     const zfc = ZodFastCheck()
       .override(
