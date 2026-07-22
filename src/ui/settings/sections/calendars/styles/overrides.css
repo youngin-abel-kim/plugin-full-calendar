@@ -200,6 +200,13 @@
     margin-top: 2px;
 }
 
+/* Timed-event boxes are sized to their time span; without clipping, a wrapped
+   title pushes the appended location line past the bottom edge. Clip to the box. */
+.ofc-calendar-shell .fc .fc-timegrid-event,
+.ofc-embedded-calendar-container .fc .fc-timegrid-event {
+    overflow: hidden;
+}
+
 .ofc-calendar-shell .ofc-task-completed .fc-event-title,
 .ofc-calendar-shell .ofc-task-completed .fc-list-event-title,
 .ofc-calendar-shell .ofc-task-skipped .fc-event-title,
