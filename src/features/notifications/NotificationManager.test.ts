@@ -28,6 +28,12 @@ jest.mock('../i18n/i18n', () => ({
   }
 }));
 
+jest.mock('../../utils/showNotice', () => ({
+  showNotice: jest.fn()
+}));
+
+import { showNotice } from '../../utils/showNotice';
+
 describe('NotificationManager', () => {
   let mockPlugin: FullCalendarPlugin;
   let manager: NotificationManager;
@@ -206,6 +212,37 @@ describe('NotificationManager', () => {
       ).tryTrigger(occurrence, 'default', DateTime.fromISO('2026-05-22T11:50:00'));
 
       expect(triggerNotificationSpy).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('triggerNotification on mobile', () => {
+    afterEach(() => {
+      PluginState.setIsMobile(() => false);
+      (showNotice as jest.Mock).mockClear();
+    });
+
+    it('shows an in-app notice instead of the desktop Notification API', () => {
+      PluginState.setIsMobile(() => true);
+      const NotificationSpy = jest.fn();
+      (window as unknown as { Notification: unknown }).Notification = NotificationSpy;
+
+      const event = {
+        title: 'Meeting',
+        type: 'single',
+        allDay: false,
+        startTime: '12:00'
+      };
+
+      (
+        manager as unknown as {
+          triggerNotification: (e: unknown, id: string, type: 'default' | 'custom') => void;
+        }
+      ).triggerNotification(event, 'evt-1', 'default');
+
+      // Desktop Notification API must not be touched on mobile (it isn't available there).
+      expect(NotificationSpy).not.toHaveBeenCalled();
+      expect(showNotice as jest.Mock).toHaveBeenCalledTimes(1);
+      expect(showNotice as jest.Mock).toHaveBeenCalledWith(expect.stringContaining('Meeting'));
     });
   });
 });

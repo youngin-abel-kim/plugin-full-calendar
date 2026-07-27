@@ -187,6 +187,13 @@ export class NotificationManager {
       body += `\n${t('notifications.inMinutes', { mins: mins.toString() })}`;
     }
 
+    if (PluginState.isMobile()) {
+      // Mobile has no desktop Notification API; show an in-app notice instead of
+      // throwing (which would log "Failed to create desktop notification" every tick).
+      showNotice(`${title}\n${body}`);
+      return;
+    }
+
     try {
       const notification = new Notification(title, { body });
 
