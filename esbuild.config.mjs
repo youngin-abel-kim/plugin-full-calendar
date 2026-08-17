@@ -3,7 +3,6 @@ import process from "process";
 import { builtinModules } from "node:module";
 import fs from 'fs';
 import path from 'path';
-import { execSync } from 'child_process';
 
 const builtins = [...new Set([...builtinModules, ...builtinModules.map((moduleName) => `node:${moduleName}`)])];
 
@@ -87,15 +86,12 @@ async function build() {
 
             const rootDir = process.cwd();
 
-            if (prod) {
-              try {
-                console.log(" | Running Terser minification...");
-                execSync('npx -y terser@latest main.js --compress --mangle -o main.js');
-                console.log(" | Terser minification completed successfully.");
-              } catch (err) {
-                console.warn("⚠️ Terser minification failed:", err);
-              }
-            }
+            // A Terser pass used to run here via `npx -y terser@latest`, on top of the
+            // esbuild `minify: prod` above. It was removed rather than repaired: npx is not
+            // installed in a pnpm-only environment, so it never actually ran -- and because
+            // it failed soft, the build reported success either way. Squeezing an already
+            // minified bundle buys a few percent, which does not pay for a dependency, a
+            // lockfile entry and a build step that had been silently dead.
             const devEnvDir = "obsidian-dev-vault/.obsidian/plugins/full-calendar-remastered";
             const oldCssPath = path.join(rootDir, "main.css");
             const newCssPath = path.join(rootDir, "styles.css");
